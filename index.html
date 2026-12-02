@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulador PID &amp; Plantas Industriais · CodeTrius</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Bancada Interativa de Controle PID &amp; Sintonia</h1>
+    <div class="nav">
+      <a href="https://codetrius.github.io/PortfolioPage/projeto.html?area=engenharia">Portfólio</a>
+      <a href="https://github.com/CodeTrius/engenharia-simulador-pid" target="_blank" rel="noopener">Repositório ↗</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <aside class="panel">
+      <h2>Planta &amp; Controlador PID</h2>
+
+      <div class="field">
+        <label>Modelo da planta</label>
+        <select id="plant-type">
+          <option value="fopdt">1ª Ordem + Tempo Morto (FOPDT)</option>
+          <option value="second_order">2ª Ordem Subamortecida</option>
+          <option value="integrator">Planta Integradora (Nível/Motor)</option>
+        </select>
+      </div>
+
+      <div class="btn-row">
+        <button id="tune-imc" class="btn" type="button">IMC-Lambda</button>
+        <button id="tune-zn" class="btn" type="button">Ziegler-Nichols</button>
+        <button id="tune-cc" class="btn" type="button">Cohen-Coon</button>
+      </div>
+
+      <div class="field"><label><span>Kp (Proporcional)</span><strong id="v-kp">1.80</strong></label><input id="kp" type="range" min="0" max="12" step="0.05" value="1.80"></div>
+      <div class="field"><label><span>Ki (Integral)</span><strong id="v-ki">0.55</strong></label><input id="ki" type="range" min="0" max="6" step="0.05" value="0.55"></div>
+      <div class="field"><label><span>Kd (Derivativo)</span><strong id="v-kd">0.40</strong></label><input id="kd" type="range" min="0" max="5" step="0.05" value="0.40"></div>
+
+      <div class="field"><label><span>Ganho estático K</span><strong id="v-K">1.2</strong></label><input id="K" type="range" min="0.2" max="3.0" step="0.1" value="1.2"></div>
+      <div class="field"><label><span>Constante de tempo τ (s)</span><strong id="v-tau">4.0</strong></label><input id="tau" type="range" min="0.5" max="10" step="0.2" value="4.0"></div>
+      <div class="field"><label><span>Atraso θ (s)</span><strong id="v-theta">0.8</strong></label><input id="theta" type="range" min="0" max="3.0" step="0.1" value="0.8"></div>
+
+      <div class="field"><label><span>Setpoint alvo</span><strong id="v-sp">65</strong></label><input id="sp" type="range" min="25" max="95" step="1" value="65"></div>
+      <div class="field"><label><span>Perturbação de carga (%)</span><strong id="v-dist">-12</strong></label><input id="dist" type="range" min="-30" max="30" step="2" value="-12"></div>
+      <div class="field"><label><span>Ruído de medição</span><strong id="v-noise">0.2</strong></label><input id="noise" type="range" min="0" max="2.0" step="0.1" value="0.2"></div>
+
+      <label style="display:flex; gap:8px; align-items:center; font-size:0.86rem;">
+        <input id="anti-windup" type="checkbox" checked> Anti-windup na saturação (0–100%)
+      </label>
+    </aside>
+
+    <section class="panel">
+      <div id="kpis" class="kpis"></div>
+      <h2>Variável de Processo (PV) vs Setpoint (SP)</h2>
+      <div class="chart-box"><canvas id="pv-chart"></canvas></div>
+      <h2>Esforço de Controle u(t) &amp; Erro e(t)</h2>
+      <div class="chart-box" style="height:220px; margin-bottom:0;"><canvas id="u-chart"></canvas></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { computeTuning, simulatePid } from "./simulador.js";
+
+    const ids = ["kp", "ki", "kd", "K", "tau", "theta", "sp", "dist", "noise"];
+    const plantEl = document.getElementById("plant-type");
+    const awEl = document.getElementById("anti-windup");
+
+    const baseOpts = {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: { legend: { labels: { color: "#e6edf3" } } },
+      scales: {
+        x: { ticks: { color: "#8b949e", maxTicksLimit: 10 }, grid: { color: "rgba(48,54,61,0.35)" } },
+        y: { ticks: { color: "#8b949e" }, grid: { color: "rgba(48,54,61,0.35)" } }
+      }
+    };
+
+    const pvChart = new Chart(document.getElementById("pv-chart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: "Setpoint (SP)", data: [], borderColor: "#38bdf8", borderDash: [6, 4], borderWidth: 1.8, pointRadius: 0 },
+          { label: "Processo (PV)", data: [], borderColor: "#00ff99", borderWidth: 2.2, pointRadius: 0 }
+        ]
+      },
+      options: baseOpts
+    });
+
+    const uChart = new Chart(document.getElementById("u-chart"), {
+      type: "line",
+      data: {
+        labels: [],
+        datasets: [
+          { label: "Atuador u(t) %", data: [], borderColor: "#fbbf24", borderWidth: 1.8, pointRadius: 0 },
+          { label: "Erro e(t)", data: [], borderColor: "#f472b6", borderWidth: 1.4, pointRadius: 0 }
+        ]
+      },
+      options: baseOpts
+    });
+
+    function val(id) { return parseFloat(document.getElementById(id).value); }
+
+    function render() {
+      for (const id of ids) {
+        document.getElementById(`v-${id}`).textContent = document.getElementById(id).value;
+      }
+
+      const res = simulatePid({
+        plantType: plantEl.value,
+        K: val("K"),
+        tau: val("tau"),
+        theta: val("theta"),
+        kp: val("kp"),
+        ki: val("ki"),
+        kd: val("kd"),
+        setpoint: val("sp"),
+        disturbance: val("dist"),
+        noiseStd: val("noise"),
+        antiWindup: awEl.checked
+      });
+
+      const m = res.metrics;
+      document.getElementById("kpis").innerHTML = `
+        <div class="kpi"><span>Overshoot (Mp)</span><strong>${m.overshootPct.toFixed(1)}%</strong></div>
+        <div class="kpi"><span>Rise Time (tr)</span><strong>${m.riseTime !== null ? m.riseTime + " s" : "—"}</strong></div>
+        <div class="kpi"><span>Settling (±2%)</span><strong>${m.settlingTime !== null ? m.settlingTime + " s" : "—"}</strong></div>
+        <div class="kpi"><span>Erro regime (ess)</span><strong>${m.steadyStateError.toFixed(2)}</strong></div>
+        <div class="kpi"><span>IAE / ITAE</span><strong>${m.iae.toFixed(0)} / ${m.itae.toFixed(0)}</strong></div>
+      `;
+
+      const labels = res.times.map((t) => `${t.toFixed(1)}s`);
+      pvChart.data.labels = labels;
+      pvChart.data.datasets[0].data = res.spSeries;
+      pvChart.data.datasets[1].data = res.pvSeries;
+      pvChart.update();
+
+      uChart.data.labels = labels;
+      uChart.data.datasets[0].data = res.uSeries;
+      uChart.data.datasets[1].data = res.errSeries;
+      uChart.update();
+    }
+
+    function applyTuning(method) {
+      const t = computeTuning(method, { K: val("K"), tau: val("tau"), theta: val("theta") });
+      document.getElementById("kp").value = Math.min(12, Math.max(0, t.kp)).toFixed(2);
+      document.getElementById("ki").value = Math.min(6, Math.max(0, t.ki)).toFixed(2);
+      document.getElementById("kd").value = Math.min(5, Math.max(0, t.kd)).toFixed(2);
+      render();
+    }
+
+    ids.forEach((id) => document.getElementById(id).addEventListener("input", render));
+    plantEl.addEventListener("change", render);
+    awEl.addEventListener("change", render);
+    document.getElementById("tune-imc").addEventListener("click", () => applyTuning("imc"));
+    document.getElementById("tune-zn").addEventListener("click", () => applyTuning("zn"));
+    document.getElementById("tune-cc").addEventListener("click", () => applyTuning("cohen"));
+
+    render();
+  </script>
+</body>
+</html>
+'''
