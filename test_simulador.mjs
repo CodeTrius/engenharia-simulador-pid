@@ -56,3 +56,11 @@ test("Anti-windup reduces overshoot after actuator saturation", () => {
   const noAw = simulatePid({ ...base, antiWindup: false });
   assert.ok(withAw.metrics.overshootPct <= noAw.metrics.overshootPct);
 });
+
+test("response outside tolerance at the end is not settled", () => {
+  const res = simulatePid({kp:0, ki:0, kd:0, setpoint:80, setpointInitial:20, horizon:10});
+  assert.equal(res.metrics.settlingTime, null);
+});
+test("step beyond simulation horizon is not settled", () => {
+  assert.equal(simulatePid({stepTime:100, horizon:10}).metrics.settlingTime,null);
+});
