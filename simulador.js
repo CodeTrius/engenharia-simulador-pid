@@ -162,15 +162,15 @@ export function simulatePid({
 
   const tol = Math.max(0.5, Math.abs(deltaSp) * 0.02);
   let settlingTime = null;
-  for (let i = times.length - 1; i >= 0; i--) {
-    if (times[i] < stepTime) break;
-    if (Math.abs(pvSeries[i] - setpoint) > tol) {
-      if (i + 1 < times.length) settlingTime = times[i + 1] - stepTime;
-      break;
+  const firstPostStep = times.findIndex(t => t >= stepTime);
+  if (firstPostStep !== -1 && Math.abs(pvSeries[pvSeries.length - 1] - setpoint) <= tol) {
+    settlingTime = times[firstPostStep] - stepTime;
+    for (let i = times.length - 2; i >= firstPostStep; i--) {
+      if (Math.abs(pvSeries[i] - setpoint) > tol) {
+        settlingTime = times[i + 1] - stepTime;
+        break;
+      }
     }
-  }
-  if (settlingTime === null && times[times.length - 1] > stepTime) {
-    settlingTime = 0;
   }
 
   const steadyStateError = setpoint - pvSeries[pvSeries.length - 1];
